@@ -1,0 +1,26 @@
+.DS_Store
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Generated local user data. Do not commit personal media or manifests.
+doctor-douyin-data/
+manifests/
+extracted/
+media/
+indexes/
+profiles/
+reports/
+transcripts/
+*.mp4
+*.m4a
+*.mp3
+*.webp
+*.jpeg
+*.jpg
+*.png

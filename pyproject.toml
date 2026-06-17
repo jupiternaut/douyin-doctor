@@ -1,0 +1,27 @@
+[project]
+name = "douyin-doctor"
+version = "0.1.0"
+description = "Local-first Douyin/TikTok share link ingestion into Markdown KV, manifests, SQLite, and durable media files."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = []
+
+[project.scripts]
+doctor-douyin = "douyin_doctor.cli:main"
+douyin-doctor = "douyin_doctor.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/douyin_doctor"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
