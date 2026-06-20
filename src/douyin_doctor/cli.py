@@ -43,7 +43,7 @@ DOUYIN_TIKTOK_API_UV_WITH = (
     "pycryptodomex",
     "httpx==0.27.0",
     "PyYAML",
-    "pydantic==2.7.0",
+    "pydantic>=2.10",
     "tenacity",
     "browser-cookie3",
     "aiofiles",
