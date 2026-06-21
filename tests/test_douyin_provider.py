@@ -161,6 +161,41 @@ def test_douyin_init_creates_workspace(tmp_path: Path) -> None:
     assert (out / "extracted" / "douyin").is_dir()
 
 
+def test_douyin_workspace_creates_agent_ready_workspace(tmp_path: Path) -> None:
+    share_text = (
+        "6.48 复制打开抖音，看看【東丁设计的图文作品】配色分享丨世界上公认最美的颜色。"
+        "https://www.douyin.com/note/7638946075445560531"
+    )
+
+    result = douyin.create_douyin_workspace(
+        share_text=share_text,
+        workspace_root=None,
+        workspace_parent=tmp_path,
+        parser_command=None,
+        parser_name="none",
+        timeout_seconds=5,
+        resolve_links=False,
+        resolve_timeout_seconds=5,
+        download_assets=False,
+        asset_timeout_seconds=5,
+        max_asset_bytes=1024,
+    )
+
+    workspace = Path(result["workspace"])
+    assert workspace.parent == tmp_path
+    assert (workspace / "urls.txt").read_text(encoding="utf-8").strip() == share_text
+    assert Path(result["agent_prompt"]).exists()
+    assert Path(result["report"]).exists()
+    assert Path(result["profile"]).exists()
+    assert Path(result["sqlite"]).exists()
+    assert result["extracted_files"]
+
+    prompt = Path(result["agent_prompt"]).read_text(encoding="utf-8")
+    assert "Douyin Workspace Agent Prompt" in prompt
+    assert "Read these files first" in prompt
+    assert "Sync summary" in prompt
+
+
 def test_douyin_sync_resolves_short_link_to_note(tmp_path: Path, monkeypatch) -> None:
     out = tmp_path / "douyin-data"
     source = tmp_path / "urls.txt"

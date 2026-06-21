@@ -21,6 +21,7 @@ from urllib.request import Request, urlopen
 DOUYIN_PROVIDER_VERSION = "0.1"
 DOUYIN_MARKDOWN_VERSION = "0.3"
 DEFAULT_OUT_ROOT = Path.home() / "doctor-douyin-data"
+DEFAULT_WORKSPACE_PARENT = DEFAULT_OUT_ROOT / "workspaces"
 DEFAULT_DOUYIN_TIKTOK_API_REPO = Path.home() / "Code" / "research" / "Douyin_TikTok_Download_API"
 MAX_MARKDOWN_TEXT_CHARS = 12000
 DEFAULT_MAX_ASSET_BYTES = 250_000_000
@@ -96,11 +97,12 @@ class DouyinPaths:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    out_root = Path(args.out or args.global_out).expanduser().resolve()
 
     if args.command == "init":
+        out_root = Path(args.out or args.global_out).expanduser().resolve()
         result = init_douyin_workspace(out_root, overwrite=args.overwrite)
     elif args.command == "sync":
+        out_root = Path(args.out or args.global_out).expanduser().resolve()
         parser_command, parser_name = resolve_parser_command(
             parser_name=args.parser,
             parser_command=args.parser_command,
@@ -121,9 +123,31 @@ def main(argv: list[str] | None = None) -> int:
             max_asset_bytes=max(1, args.max_asset_bytes),
             build_profile=not args.no_profile,
         )
+    elif args.command == "workspace":
+        parser_command, parser_name = resolve_parser_command(
+            parser_name=args.parser,
+            parser_command=args.parser_command,
+            parser_repo=Path(args.parser_repo),
+            parser_uv_bin=args.parser_uv_bin,
+        )
+        result = create_douyin_workspace(
+            share_text=args.url,
+            workspace_root=Path(args.out).expanduser().resolve() if args.out else None,
+            workspace_parent=Path(args.parent).expanduser().resolve(),
+            parser_command=parser_command,
+            parser_name=parser_name,
+            timeout_seconds=max(1, args.timeout_seconds),
+            resolve_links=not args.no_resolve_links,
+            resolve_timeout_seconds=max(1, args.resolve_timeout_seconds),
+            download_assets=args.download_assets,
+            asset_timeout_seconds=max(1, args.asset_timeout_seconds),
+            max_asset_bytes=max(1, args.max_asset_bytes),
+        )
     elif args.command == "profile":
+        out_root = Path(args.out or args.global_out).expanduser().resolve()
         result = build_douyin_profile(out_root)
     elif args.command == "report":
+        out_root = Path(args.out or args.global_out).expanduser().resolve()
         result = write_douyin_report(out_root)
     else:
         parser.error(f"unknown command: {args.command}")
@@ -178,6 +202,42 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--asset-timeout-seconds", type=int, default=60, help="Timeout for each asset download.")
     sync.add_argument("--max-asset-bytes", type=int, default=DEFAULT_MAX_ASSET_BYTES, help="Maximum bytes to download per asset.")
     sync.add_argument("--no-profile", action="store_true", help="Do not regenerate profiles/douyin_user_profile.md.")
+
+    workspace = subparsers.add_parser("workspace", help="Create a single-link Douyin workspace for local agents.")
+    workspace.add_argument("--url", required=True, help="Douyin share URL or full share text copied from Douyin.")
+    workspace.add_argument(
+        "--out",
+        default=None,
+        help="Exact workspace root. Defaults to a timestamped directory under ~/doctor-douyin-data/workspaces.",
+    )
+    workspace.add_argument(
+        "--parent",
+        default=str(DEFAULT_WORKSPACE_PARENT),
+        help=f"Parent directory for generated workspaces. Defaults to {DEFAULT_WORKSPACE_PARENT}.",
+    )
+    workspace.add_argument(
+        "--parser-command",
+        default=None,
+        help="Optional external command that prints JSON for one URL. Use {url} as the placeholder.",
+    )
+    workspace.add_argument(
+        "--parser",
+        choices=("auto", "none", "douyin-tiktok-api"),
+        default="auto",
+        help="Built-in metadata parser. auto uses Douyin_TikTok_Download_API when the local repo is present.",
+    )
+    workspace.add_argument(
+        "--parser-repo",
+        default=str(DEFAULT_DOUYIN_TIKTOK_API_REPO),
+        help="Local path to Evil0ctal/Douyin_TikTok_Download_API for --parser douyin-tiktok-api.",
+    )
+    workspace.add_argument("--parser-uv-bin", default="uv", help="uv binary used to run the built-in parser adapter.")
+    workspace.add_argument("--timeout-seconds", type=int, default=120, help="Timeout for each parser command call.")
+    workspace.add_argument("--no-resolve-links", action="store_true", help="Do not resolve Douyin short links before indexing.")
+    workspace.add_argument("--resolve-timeout-seconds", type=int, default=15, help="Timeout for each short-link resolution.")
+    workspace.add_argument("--download-assets", action="store_true", help="Download cover, image, and video assets to the local media directory.")
+    workspace.add_argument("--asset-timeout-seconds", type=int, default=60, help="Timeout for each asset download.")
+    workspace.add_argument("--max-asset-bytes", type=int, default=DEFAULT_MAX_ASSET_BYTES, help="Maximum bytes to download per asset.")
 
     profile = subparsers.add_parser("profile", help="Regenerate profiles/douyin_user_profile.md from the video manifest.")
     add_out_argument(profile)
@@ -362,6 +422,119 @@ def sync_douyin_urls(
         "report": report["report"],
         "profile": profile["profile"] if profile else None,
     }
+
+
+def create_douyin_workspace(
+    *,
+    share_text: str,
+    workspace_root: Path | None,
+    workspace_parent: Path,
+    parser_command: str | None,
+    parser_name: str,
+    timeout_seconds: int,
+    resolve_links: bool,
+    resolve_timeout_seconds: int,
+    download_assets: bool,
+    asset_timeout_seconds: int,
+    max_asset_bytes: int,
+) -> dict:
+    share_text = share_text.strip()
+    if not share_text:
+        raise ValueError("workspace requires a non-empty Douyin URL or share text")
+
+    source_url = extract_first_url(share_text) or share_text
+    source_hash = stable_hash(share_text)[:12]
+    workspace_root = workspace_root or workspace_parent / default_workspace_name(source_url, source_hash)
+    paths = DouyinPaths.from_root(workspace_root)
+    init_douyin_workspace(paths.root, overwrite=True)
+    write_text(paths.url_template, f"{share_text}\n")
+
+    sync_result = sync_douyin_urls(
+        paths.root,
+        source_path=paths.url_template,
+        parser_command=parser_command,
+        parser_name=parser_name,
+        timeout_seconds=timeout_seconds,
+        resolve_links=resolve_links,
+        resolve_timeout_seconds=resolve_timeout_seconds,
+        download_assets=download_assets,
+        asset_timeout_seconds=asset_timeout_seconds,
+        max_asset_bytes=max_asset_bytes,
+        build_profile=True,
+    )
+    agent_prompt_path = write_workspace_agent_prompt(paths, sync_result)
+    videos = read_jsonl(paths.videos_jsonl)
+    extracted_files = [
+        video["extracted_md_path"]
+        for video in videos
+        if isinstance(video.get("extracted_md_path"), str)
+    ]
+    return {
+        "provider_version": DOUYIN_PROVIDER_VERSION,
+        "workspace": str(paths.root),
+        "source": str(paths.url_template),
+        "source_url": source_url,
+        "agent_prompt": str(agent_prompt_path),
+        "report": str(paths.report_md),
+        "profile": str(paths.profile_md),
+        "sqlite": str(paths.sqlite_path),
+        "extracted_dir": str(paths.extracted),
+        "media_dir": str(paths.media),
+        "videos_jsonl": str(paths.videos_jsonl),
+        "assets_jsonl": str(paths.assets_jsonl),
+        "failures_jsonl": str(paths.failures_jsonl),
+        "extracted_files": extracted_files,
+        "sync": sync_result,
+    }
+
+
+def default_workspace_name(source_url: str, source_hash: str) -> str:
+    identity = extract_content_identity(source_url)
+    identity_stem = (
+        f"{identity['content_type']}-{identity['content_id']}"
+        if identity.get("content_type") and identity.get("content_id")
+        else f"url-{source_hash}"
+    )
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return safe_stem(f"{timestamp}-{identity_stem}")
+
+
+def write_workspace_agent_prompt(paths: DouyinPaths, sync_result: dict) -> Path:
+    prompt_path = paths.root / "agent_prompt.md"
+    lines = [
+        "# Douyin Workspace Agent Prompt",
+        "",
+        "You are working inside a local Douyin extraction workspace.",
+        "",
+        "Read these files first:",
+        f"- `{paths.report_md}`",
+        f"- `{paths.profile_md}`",
+        f"- Markdown KV files under `{paths.extracted}`",
+        "",
+        "Use local files as the source of truth. Do not claim transcript, OCR, likes, collections, or browsing-history coverage unless those artifacts exist in this workspace.",
+        "",
+        "Useful local artifacts:",
+        f"- videos manifest: `{paths.videos_jsonl}`",
+        f"- authors manifest: `{paths.authors_jsonl}`",
+        f"- assets manifest: `{paths.assets_jsonl}`",
+        f"- failures manifest: `{paths.failures_jsonl}`",
+        f"- SQLite index: `{paths.sqlite_path}`",
+        f"- media directory: `{paths.media}`",
+        "",
+        "Initial task:",
+        "- Summarize what was extracted.",
+        "- List missing evidence or parser failures.",
+        "- Wait for the user's follow-up question before doing broader analysis.",
+        "",
+        "Sync summary:",
+        "",
+        "```json",
+        json.dumps(sync_result, ensure_ascii=False, indent=2, sort_keys=True),
+        "```",
+        "",
+    ]
+    write_text(prompt_path, "\n".join(lines))
+    return prompt_path
 
 
 def read_source_urls(source_path: Path) -> list[dict]:
